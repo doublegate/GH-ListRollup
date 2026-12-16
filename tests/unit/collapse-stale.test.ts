@@ -13,8 +13,8 @@ vi.mock('@/github/page', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/github/page')>();
   return {
     ...real,
-    readListingPage: (url: URL, doc: Document) => {
-      const page = real.readListingPage(url, doc);
+    readListingPage: (...args: Parameters<typeof real.readListingPage>) => {
+      const page = real.readListingPage(...args);
       return page ? { ...page, ref: null } : null;
     },
   };

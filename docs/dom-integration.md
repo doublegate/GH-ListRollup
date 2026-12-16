@@ -37,7 +37,7 @@ Implemented in `src/github/selectors.ts` (T-GNR-101), which the table must match
 
 | Purpose                            | Primary                                                                                                                                                   | Fallbacks                                                                                                                                                                                                                   |
 | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Code-view page gate                | `react-app[app-name="code-view"]`                                                                                                                         | `meta[name="route-controller"][content="files"]`, counted only with a listing-shaped URL (`/<o>/<r>` or `/<o>/<r>/tree/...`)                                                                                                |
+| Code-view page gate                | `react-app[app-name="code-view"]`                                                                                                                         | `meta[name="route-controller"][content="files"]`, then `meta[name="route-pattern"][content="/$owner/$repo/"]`, both only with a listing-shaped URL                                                                          |
 | Listing container                  | `[data-testid="directory-content"]`                                                                                                                       | `table[aria-labelledby="folders-and-files"]`                                                                                                                                                                                |
 | Listing rows                       | `tbody > tr.react-directory-row`                                                                                                                          | `tr[id^="folder-row-"]`, minus the parent row (excluded in code)                                                                                                                                                            |
 | Parent-directory row (skip)        | `a[data-testid="up-tree"]` (its row is skipped)                                                                                                           | `a[aria-label="Parent directory"]`: a positive mark. Hooks defined by absence (`tr:not(.react-directory-row)`) also match the root's "View all files" row, or every entry once GitHub drops that class                      |
@@ -49,6 +49,13 @@ Implemented in `src/github/selectors.ts` (T-GNR-101), which the table must match
 | "View all files" row               | `tr[data-testid="view-all-files-row"]`                                                                                                                    | --                                                                                                                                                                                                                          |
 | Link (navigation pre-hide)         | `a[href]`, used with `closest()` from a click target                                                                                                      | --                                                                                                                                                                                                                          |
 | The extension's own toggle         | `[data-gnr="toggle"]`                                                                                                                                     | --                                                                                                                                                                                                                          |
+
+If neither code-view marker matches, a listing-shaped URL together with a recognized listing
+container and latest-commit header also confirms the page. For recovery, the collapse controller
+accepts either structural hook alone or a known visit to the same listing while both hooks are
+temporarily absent. This keeps incomplete listings observable without installing a toggle or hiding
+files until both hooks are present. The listing container is not itself a code-view selector, so it
+cannot become the observation root for a separately rendered commit bar.
 
 ### 2.1 The header line
 
@@ -279,17 +286,19 @@ scripts run only on full loads.
    Level 2 starts with every folder collapsed. An `apply()` on the **same listing**, after a React
    re-render, keeps both levels' state (`docs/architecture.md` §3.2).
 
-5. **React re-render.** A scoped MutationObserver on the nearest common ancestor of the listing
-   container and the header line's box, watching `childList` with `subtree`, schedules `apply()`
-   when GitHub replaces rows, the listing or the commit bar (and so the toggle). This happens when
+5. **React re-render.** A MutationObserver on `document.documentElement` watches child-list
+   mutations throughout the document and changes to the `data-gnr` attribute. Its logical scope is
+   the nearest common ancestor of the listing container and the header line's box. Only mutations
+   within that scope or removal of the scope itself schedule `apply()`, so hydration replacing the
+   entire container is detected without counting unrelated page mutations. This happens when
    deferred commit info fills in after first paint. Budget: the callback does no layout reads and
-   stops after at most 50 runs per listing. The controller drops the records of its own toggle
+   stops after at most 50 relevant runs per listing. The controller drops the records of its own toggle
    insertion (`takeRecords()`), so it does not trigger itself. When the budget runs out, nothing would
    notice the toggle vanishing any more. So the page is **restored** (toggle removed, files shown) and
    that listing is left as GitHub renders it until the next navigation to a different listing; an
    apply on it also ends any navigation pre-hide (#20). After
-   a no-header exit the observer watches the code-view app instead, which contains both the listing
-   and the commit bar on either layout, so a late commit bar is picked up.
+   a no-header exit the logical scope is the code-view app when present, or the document body
+   otherwise, so a late commit bar can be picked up.
 
    **No late collapse.** If the first `apply()` on a listing shows it uncollapsed (for example, the
    header line was not yet rendered and `data-gnr-pending` was cleared), a later `apply()` on the

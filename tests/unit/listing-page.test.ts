@@ -74,11 +74,66 @@ describe('readListingPage', () => {
     });
   });
 
-  it('returns null when the code-view gate fails', () => {
+  const removeLegacyGate = (doc: Document) => {
+    for (const app of doc.querySelectorAll('react-app[app-name="code-view"]')) {
+      app.removeAttribute('app-name');
+    }
+    for (const meta of doc.querySelectorAll('meta[name="route-controller"]')) meta.remove();
+    for (const meta of doc.querySelectorAll('meta[name="route-pattern"]')) meta.remove();
+  };
+
+  it('recognizes the new repository root route-pattern metadata', () => {
     const doc = loadHtmlFixture('root');
-    query('codeView', doc)?.element.removeAttribute('app-name');
-    doc.querySelector('meta[name="route-controller"]')?.remove();
+    removeLegacyGate(doc);
+    const meta = doc.createElement('meta');
+    meta.name = 'route-pattern';
+    meta.content = '/$owner/$repo/';
+    doc.head.appendChild(meta);
+    expect(query('codeView', doc)?.rank).toBe('fallback2');
+    expect(readListingPage(new URL(fixtureUrl('root')), doc)).toMatchObject({
+      layout: 'root',
+      ref: 'master',
+      path: '',
+    });
+  });
+
+  it.each(['root', 'folder', 'folder-deep', 'root-slash-ref'])(
+    'recognizes %s using the listing and commit header when route metadata is missing',
+    (name) => {
+      const expected = read(name);
+      const doc = loadHtmlFixture(name);
+      removeLegacyGate(doc);
+      expect(query('codeView', doc)).toBeNull();
+      expect(readListingPage(new URL(fixtureUrl(name)), doc)).toEqual(expected);
+    },
+  );
+
+  it('returns null when the code-view gate and listing are missing', () => {
+    const doc = loadHtmlFixture('root');
+    removeLegacyGate(doc);
+    query('listing', doc)?.element.remove();
     expect(readListingPage(new URL(fixtureUrl('root')), doc)).toBeNull();
+  });
+
+  it('rejects a listing without a recognizable commit header or route metadata', () => {
+    const doc = loadHtmlFixture('root');
+    removeLegacyGate(doc);
+    for (const el of doc.querySelectorAll('[data-testid="latest-commit-details"]')) el.remove();
+    for (const heading of doc.querySelectorAll('h2')) {
+      if (heading.textContent?.trim() === 'Latest commit') heading.remove();
+    }
+    expect(query('listing', doc)).not.toBeNull();
+    expect(readListingPage(new URL(fixtureUrl('root')), doc)).toBeNull();
+  });
+
+  it('rejects a non-listing URL even with the new route metadata and listing present', () => {
+    const doc = loadHtmlFixture('root');
+    removeLegacyGate(doc);
+    const meta = doc.createElement('meta');
+    meta.name = 'route-pattern';
+    meta.content = '/$owner/$repo/';
+    doc.head.appendChild(meta);
+    expect(readListingPage(new URL('https://github.com/git/git/issues'), doc)).toBeNull();
   });
 
   it('returns null on a URL that is not a listing', () => {

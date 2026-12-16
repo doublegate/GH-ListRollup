@@ -56,6 +56,14 @@ const applied = (name: string, url?: string) => {
 
 const LISTINGS = ['root', 'folder', 'root-logged-in', 'folder-logged-in', 'folder-deep'] as const;
 
+function removeCodeViewMarkers(doc: Document): void {
+  for (const app of doc.querySelectorAll('react-app[app-name="code-view"]')) {
+    app.removeAttribute('app-name');
+  }
+  for (const meta of doc.querySelectorAll('meta[name="route-controller"]')) meta.remove();
+  for (const meta of doc.querySelectorAll('meta[name="route-pattern"]')) meta.remove();
+}
+
 describe('toggle and controller (T-GNR-105)', () => {
   it.each(LISTINGS)('%s: one toggle, collapsed by default, in the header line', (name) => {
     const { doc, outcome } = applied(name);
@@ -68,6 +76,27 @@ describe('toggle and controller (T-GNR-105)', () => {
     expect(button.getAttribute('aria-controls')).toBe(listing(doc).id);
     expect(findHeaderLine(doc)?.insertionPoint.firstElementChild).toBe(button);
   });
+
+  it.each(['root', 'folder'])(
+    '%s: collapses and toggles without legacy code-view markup or route metadata',
+    (name) => {
+      const doc = loadHtmlFixture(name);
+      for (const app of doc.querySelectorAll('react-app[app-name="code-view"]')) {
+        app.removeAttribute('app-name');
+      }
+      for (const meta of doc.querySelectorAll('meta[name="route-controller"]')) meta.remove();
+      for (const meta of doc.querySelectorAll('meta[name="route-pattern"]')) meta.remove();
+      expect(query('codeView', doc)).toBeNull();
+      const controller = new CollapseController(ctx, doc);
+      expect(controller.apply(new URL(fixtureUrl(name)))).toBe('applied');
+      expect(toggles(doc).length).toBe(1);
+      expect(collapsed(doc)).toBe(true);
+      toggle(doc).click();
+      expect(collapsed(doc)).toBe(false);
+      toggle(doc).click();
+      expect(collapsed(doc)).toBe(true);
+    },
+  );
 
   it('a click expands, a second click collapses, and aria-expanded follows', () => {
     const { doc } = applied('root');
@@ -229,6 +258,139 @@ describe('lifecycle (T-GNR-106)', () => {
     await nextFrame(); // the scheduled apply runs
     expect(toggles(doc).length).toBe(1);
     expect(controller.current?.expanded).toBe(false);
+    expect(collapsed(doc)).toBe(true);
+  });
+
+  it.each(['root', 'folder'])(
+    '%s: restores the toggle when hydration replaces the entire observed scope',
+    async (name) => {
+      const doc = loadHtmlFixture(name);
+      const { controller } = startLifecycle(ctx, doc);
+      await nextFrame();
+      expect(toggles(doc).length).toBe(1);
+
+      let scope = findHeaderLine(doc)?.box;
+      while (scope && !scope.contains(listing(doc))) {
+        scope = scope.parentElement ?? undefined;
+      }
+      if (!scope || scope === doc.documentElement) throw new Error('no replaceable scope');
+      const fresh = scope.cloneNode(true) as Element;
+      fresh.querySelector('[data-gnr="toggle"]')?.remove();
+      scope.replaceWith(fresh);
+      expect(toggles(doc).length).toBe(0);
+
+      await Promise.resolve();
+      await nextFrame();
+      await nextFrame();
+      expect(toggles(doc).length).toBe(1);
+      expect(controller.current?.expanded).toBe(false);
+      expect(collapsed(doc)).toBe(true);
+      toggle(doc).click();
+      expect(collapsed(doc)).toBe(false);
+    },
+  );
+
+  it.each(['root', 'folder'])(
+    '%s: a late header on a markerless page is recovered without a late collapse',
+    async (name) => {
+      const doc = loadHtmlFixture(name);
+      removeCodeViewMarkers(doc);
+      const row = findHeaderLine(doc)?.insertionPoint;
+      const parent = row?.parentElement;
+      if (!row || !parent) throw new Error('no header');
+      row.remove();
+
+      const outcomes: string[] = [];
+      startLifecycle(ctx, doc, (o) => outcomes.push(o));
+      await nextFrame();
+      expect(outcomes).toContain('no-header');
+      expect(collapsed(doc)).toBe(false);
+      expect(toggles(doc).length).toBe(0);
+
+      parent.prepend(row);
+      await Promise.resolve();
+      await nextFrame();
+      await nextFrame();
+      expect(toggles(doc).length).toBe(1);
+      expect(toggle(doc).getAttribute('aria-expanded')).toBe('true');
+      expect(collapsed(doc)).toBe(false);
+    },
+  );
+
+  it('a markerless page with only its header is observed until its listing renders', async () => {
+    const doc = loadHtmlFixture('folder');
+    removeCodeViewMarkers(doc);
+    const held = listing(doc);
+    const parent = held.parentElement;
+    if (!parent) throw new Error('no listing parent');
+    held.remove();
+
+    const outcomes: string[] = [];
+    startLifecycle(ctx, doc, (o) => outcomes.push(o));
+    await nextFrame();
+    expect(outcomes).toContain('no-listing');
+    expect(collapsed(doc)).toBe(false);
+    parent.appendChild(held);
+    await Promise.resolve();
+    await nextFrame();
+    await nextFrame();
+    expect(toggles(doc).length).toBe(1);
+    expect(toggle(doc).getAttribute('aria-expanded')).toBe('true');
+    expect(collapsed(doc)).toBe(false);
+  });
+
+  it.each(['root', 'folder'])(
+    '%s: a markerless visit survives separate listing and header unmounts',
+    async (name) => {
+      const doc = loadHtmlFixture(name);
+      removeCodeViewMarkers(doc);
+      const outcomes: string[] = [];
+      startLifecycle(ctx, doc, (o) => outcomes.push(o));
+      await nextFrame();
+      expect(collapsed(doc)).toBe(true);
+
+      const held = listing(doc);
+      const listingParent = held.parentElement;
+      const row = findHeaderLine(doc)?.insertionPoint;
+      const headerParent = row?.parentElement;
+      if (!listingParent || !row || !headerParent) throw new Error('incomplete fixture');
+
+      held.remove();
+      row.remove();
+      await Promise.resolve();
+      await nextFrame();
+      await nextFrame();
+      expect(outcomes).toContain('no-listing');
+      expect(toggles(doc).length).toBe(0);
+      expect(collapsed(doc)).toBe(false);
+
+      listingParent.appendChild(held);
+      await Promise.resolve();
+      await nextFrame();
+      await nextFrame();
+      expect(outcomes).toContain('no-header');
+      expect(collapsed(doc)).toBe(false);
+
+      headerParent.prepend(row);
+      await Promise.resolve();
+      await nextFrame();
+      await nextFrame();
+      expect(toggles(doc).length).toBe(1);
+      expect(toggle(doc).getAttribute('aria-expanded')).toBe('true');
+      expect(collapsed(doc)).toBe(false);
+    },
+  );
+
+  it('ignores mutations outside the observed listing scope', async () => {
+    const doc = loadHtmlFixture('root');
+    const { controller } = startLifecycle(ctx, doc);
+    await nextFrame();
+    const before = controller.current?.rerenders;
+    doc.head.appendChild(doc.createElement('meta'));
+    await Promise.resolve();
+    await nextFrame();
+    expect(controller.current?.rerenders).toBe(before);
+    expect(toggles(doc).length).toBe(1);
     expect(collapsed(doc)).toBe(true);
   });
 

@@ -3,14 +3,15 @@
  *
  * 1. `document_start`, on a listing-shaped URL only: set `html[data-gnr-pending]` (CSS hides the
  *    rows) and start the 4-second watchdog that always removes it.
- * 2. First apply: when the listing appears (a document observer, disconnected after the first match)
- *    and once at DOMContentLoaded.
+ * 2. First apply: when the listing appears (or a markerless page's header appears), using a
+ *    document observer disconnected after the first match, and once at DOMContentLoaded.
  * 3. Soft navigation: every signal from `watchNavigation` re-applies, one per animation frame.
  * 4. React re-renders: the controller's own scoped observer.
  * Everything is registered through `ctx`, so an extension update or reload tears it down.
  */
 import type { ContentScriptContext } from 'wxt/utils/content-script-context';
 import { watchNavigation } from '@/github/nav';
+import { findHeaderLine } from '@/github/header';
 import { detectPage, listingPath } from '@/github/page';
 import { closest, query } from '@/github/selectors';
 import { log } from '@/log';
@@ -54,14 +55,18 @@ export function startLifecycle(
     }, WATCHDOG_MS);
   }
 
-  // 2. First apply: as soon as the listing exists, and in any case at DOMContentLoaded. The document
-  // observer runs only on listing-shaped URLs and for at most the watchdog's 4 seconds; soft
-  // navigations reach listings through their own signals (agy, #16).
-  if (query('listing', doc)) {
+  // 2. First apply: as soon as the listing exists, or a markerless page's header exists, and in
+  // any case at DOMContentLoaded. Preserve the original initial pre-hide on pages with a code-view
+  // marker: a header alone must not end it before the listing arrives or the watchdog fires.
+  // The document observer runs only on listing-shaped URLs and for at most the watchdog's 4 seconds;
+  // soft navigations reach listings through their own signals (agy, #16).
+  const hasListingEvidence = () =>
+    query('listing', doc) || (!query('codeView', doc) && findHeaderLine(doc));
+  if (listingShaped && hasListingEvidence()) {
     controller.schedule();
   } else if (listingShaped) {
     const first = new MutationObserver(() => {
-      if (!query('listing', doc)) return;
+      if (!hasListingEvidence()) return;
       first.disconnect();
       controller.schedule();
     });

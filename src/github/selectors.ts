@@ -21,10 +21,13 @@ export interface RankedSelector {
 export type Rank = 'primary' | `fallback${number}` | 'none';
 
 export const SELECTORS = {
-  /** Code-view page gate. The fallback is a page-level hint, combined with the URL shape in code. */
+  /** Code-view page gate. Meta fallbacks are combined with the URL shape in code. */
   codeView: {
     primary: 'react-app[app-name="code-view"]',
-    fallbacks: ['meta[name="route-controller"][content="files"]'],
+    fallbacks: [
+      'meta[name="route-controller"][content="files"]',
+      'meta[name="route-pattern"][content="/$owner/$repo/"]',
+    ],
   },
   /** The listing container that collapses. */
   listing: {

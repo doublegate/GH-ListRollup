@@ -6,6 +6,13 @@ All notable user-visible changes to this project are documented here. The format
 
 ## [Unreleased]
 
+### Fixed
+
+- Recognize repository listings on GitHub layouts that no longer expose the legacy code-view
+  markers (#31).
+- Restore the collapse toggle when GitHub replaces the entire listing and commit-bar container
+  during hydration, rather than leaving the files hidden without a control (#31).
+
 ## [0.1.1] - 2026-11-21
 
 Collapse reliability release: no new features. Every fix keeps the listing usable during GitHub's
